@@ -1,4 +1,4 @@
-# COLIEE 2026 Task 1: Legal Case Retrieval
+# COLIEE 2026 Tasks 1 & 2: Legal Case Retrieval and Entailment
 
 Given a query case (a Federal Court of Canada decision), find the earlier cases it cites ("noticed cases") from a pool of candidate cases. Everything runs in the terminal.
 
@@ -63,3 +63,25 @@ dev query IDs; missing predictions count as misses and unexpected query IDs are 
 An existing split with different contents is left unchanged and reported as an error.
 
 The official COLIEE metric is **micro-averaged F1**: count true positives, false positives and false negatives over all queries, then compute precision, recall and F1 once. All tuning uses the dev split carved out of Train. Test labels are only used for final numbers.
+
+## Task 2: Legal Case Entailment
+
+Given a decision fragment and the paragraphs of a noticed case, return the paragraphs that entail it.
+Code is in `src/task2/`. Data goes in `data/task2/` (or set `COLIEE_TASK2`):
+
+```
+data/task2/
+├── task2_train_files_2026/{cases/, task2_train_labels_2026.json}
+├── task2_test_files_2026/
+└── task2_test_labels_2026.json      # final scoring only
+```
+
+```bash
+python -m src.task2.run           # BM25 + features -> LightGBM -> cutoff; reports dev and dev_multi
+python -m src.task2.run --test    # final numbers on the 2026 test set
+```
+
+Train labels mix lists and comma-joined strings; `normalize_labels` turns them into lists.
+The cutoff keeps paragraphs scoring at least `r` x the case's best score (at most `max_n`),
+tuned on out-of-fold scores of the training cases. `dev_multi` holds dev cases with 2+ gold
+paragraphs, because the 2026 test set averages 2.94 gold paragraphs per case versus 1.28 in train.
