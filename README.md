@@ -64,6 +64,28 @@ An existing split with different contents is left unchanged and reported as an e
 
 The official COLIEE metric is **micro-averaged F1**: count true positives, false positives and false negatives over all queries, then compute precision, recall and F1 once. All tuning uses the dev split carved out of Train. Test labels are only used for final numbers.
 
+## Task 1 baseline: JNLP 2026 reproduction (`src/jnlp`)
+
+JNLP (COLIEE 2026, best F1 0.4126) builds on UMNLP's proposition framework
+(Curran & Conway 2024, [code](https://github.com/dzcurran/COLIEE_2024_Task1), MIT).
+We reimplement UMNLP's text processing and 26 pair features and add JNLP's changes:
+BM25 candidate filter (top-500 train / top-200 test), positive oversampling,
+RandomForest / XGBoost / ensemble.
+
+Data: link the COLIEE Task 1 files under `data/` (paths in `src/preprocess.py`) and put
+UMNLP's `files/t5_train_data.csv` at `data/umnlp/t5_train_data.csv`.
+
+```bash
+pip install -r requirements-gpu.txt && python -m spacy download en_core_web_sm
+sbatch -p <gpu-partition> -A <account> slurm/task1_jnlp.sbatch      # all stages
+# or one by one:
+python -m src.jnlp.extract                # spaCy: paragraphs, citation sections, sentences
+python -m src.jnlp.t5                     # [GPU] proposition model
+python -m src.jnlp.neural                 # [GPU] propositions, English filter, embeddings
+python -m src.jnlp.pairs --pool train     # also --pool dev, --pool test
+python -m src.jnlp.model --split dev      # then --split test, once
+```
+
 ## Task 2: Legal Case Entailment
 
 Given a decision fragment and the paragraphs of a noticed case, return the paragraphs that entail it.
@@ -76,8 +98,22 @@ data/task2/
 └── task2_test_labels_2026.json      # final scoring only
 ```
 
+**Baseline: Fusion3 reproduction** (AIIRLab, COLIEE 2026: QLoRA Llama-3.1-8B + Qwen2.5-7B
+YES/NO scorers and a DeBERTa-v3 NLI cross-encoder, union of their selections). Needs a GPU:
+
 ```bash
-python -m src.task2.run           # BM25 + features -> LightGBM -> cutoff; reports dev and dev_multi
+pip install -r requirements-gpu.txt
+sbatch slurm/task2_fusion3.sbatch dev     # trains + scores the 3 models, then fuses (fill in cluster values first)
+python -m src.task2.fusion3 --split dev   # re-run fusion from saved scores, CPU is fine
+```
+
+`meta-llama/Llama-3.1-8B-Instruct` is gated: accept Meta's license on Hugging Face and log in first.
+Scores are saved to `runs/task2/scores/<model>_<split>.json`.
+
+**Lexical reference** (CPU only): BM25 + features -> LightGBM -> cutoff.
+
+```bash
+python -m src.task2.run           # reports dev and dev_multi
 python -m src.task2.run --test    # final numbers on the 2026 test set
 ```
 
