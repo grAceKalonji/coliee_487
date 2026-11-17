@@ -1,0 +1,20 @@
+# Task 2 Fusion3 reproduction (GPU node only). Install a CUDA build of torch first,
+# matching the cluster's CUDA version: https://pytorch.org/get-started/locally/
+torch>=2.3
+transformers>=4.45
+peft>=0.12
+bitsandbytes>=0.43
+accelerate>=0.33
+sentencepiece        # DeBERTa-v3 tokenizer
+protobuf
+lightgbm>=4.0
+numpy
+# Task 1 JNLP reproduction (src/jnlp) — spaCy needs Python <= 3.13
+spacy>=3.7           # then: python -m spacy download en_core_web_sm
+nltk
+datasets
+pandas
+scipy
+scikit-learn
+xgboost
+tqdm

@@ -1,4 +1,7 @@
-"""Task 2 step-1 baseline: BM25 + simple features -> LightGBM -> relative cutoff.
+"""Task 2 lexical reference model (not the baseline): BM25 + simple features -> LightGBM -> relative cutoff.
+
+The Task 2 baseline is the Fusion3 reproduction (src/task2/fusion3.py). This CPU-only model is a
+cheap comparison row, and its features are reused when model scores are fused.
 
 Run:
     python -m src.task2.run            # train on split "train", report on dev + dev_multi

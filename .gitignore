@@ -4,6 +4,11 @@ data/
 # Generated rankings and submissions
 runs/
 
+# Model checkpoints, HF cache and job logs (GPU runs)
+checkpoints/
+.hf_cache/
+logs/
+
 # Personal study notes (stage guides) - kept local only
 docs/
 
