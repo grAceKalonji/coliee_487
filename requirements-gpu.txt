@@ -9,7 +9,7 @@ sentencepiece        # DeBERTa-v3 tokenizer
 protobuf
 lightgbm>=4.0
 numpy
-# Task 1 JNLP reproduction (src/jnlp) — spaCy needs Python <= 3.13
+# Task 1 JNLP reproduction (src/jnlp)
 spacy>=3.7           # then: python -m spacy download en_core_web_sm
 nltk
 datasets
