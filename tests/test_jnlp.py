@@ -123,6 +123,15 @@ class ModelTests(unittest.TestCase):
         # a: > 0.65 for q1; b, c: their only query is q1; q2 keeps its best (a) and d (its only query)
         self.assertEqual(sorted(pred["q2"]), ["a", "d"])
 
+    def test_no_fallback_rules(self):
+        df = self.frame()
+        p = np.array([.9, .8, .1, .95, .2])
+        pred = model.to_predictions(df, model.RULES["infer1_nofb"](df, p), ["q1", "q2"])
+        self.assertEqual(sorted(pred["q1"]), ["a", "b"])      # c no longer forced onto q1
+        p = np.array([.9, .1, .05, .3, .2])
+        pred = model.to_predictions(df, model.RULES["infer2_nofb"](df, p), ["q1", "q2"])
+        self.assertEqual(pred, {"q1": ["a"], "q2": ["a"]})    # > 0.65, plus each query's best
+
     def test_judge_ratio_and_oversample(self):
         fit, ev = self.frame(), self.frame()
         model.add_judge_ratio(fit, ev)

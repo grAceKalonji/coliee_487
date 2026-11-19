@@ -6,10 +6,22 @@ Pools (DECISIONS D23):
     dev    dev queries x the cases cited by dev queries, BM25 top-200
     test   test queries x test cases that are not queries, BM25 top-200
 The dev/test candidate sets mirror the official test set, whose non-query files are exactly the
-cases its queries cite (UMNLP evaluated dev the same way).
+cases its queries cite (UMNLP evaluated dev the same way). Two costs to report in the paper:
+the dev pool is chosen with the dev answers, and the test pool drops the 25 test answers that
+are themselves test queries (25 of 1,750 gold pairs can never be found).
 
-BM25: Lucene/Pyserini defaults k1 = 0.9, b = 0.4, whole query case as the query (term counts
-as weights, as Lucene does for repeated terms), our tokenizer (src.preprocess.tokenize).
+--full-pool  (dev and test only) every case in the folder except the query itself: no dev
+             answers used, query cases kept. Writes pairs_{pool}_full.pkl. In these pools most
+             candidates are cited by no evaluated query, so compare the *_nofb cutoff rules
+             (src.jnlp.model), which drop UMNLP's "best query for every candidate" fallback.
+
+BM25: k1 = 3.0, b = 1.0 (TQM, COLIEE 2024 1st place), whole query case as the query (term
+counts as weights, as Lucene does for repeated terms), our tokenizer (src.preprocess.tokenize).
+Recall of the train pool (2,001 queries x 5,857 cited cases), Pyserini defaults -> TQM:
+    k1 0.9, b 0.4:  R@100 0.446, R@200 0.538, R@500 0.650
+    k1 3.0, b 1.0:  R@100 0.571, R@200 0.655, R@500 0.750   (JNLP reports 0.723 at 500)
+Porter stemming or dropping the case header before "[1]" lowered recall slightly, so neither is
+used. The setting is TQM's published one, not tuned on our queries.
 
 Features per (query, candidate) — names match UMNLP's model_code.fields:
     prop_max_cos_sim_sents / _paras    best cosine, query proposition vs candidate sentence / para
@@ -25,8 +37,8 @@ Features per (query, candidate) — names match UMNLP's model_code.fields:
                       that candidate gets the score (max if several)
     bin_*             10-bin histogram of query-sentence x candidate-sentence cosines
 
-Run:  python -m src.jnlp.pairs --pool train|dev|test     (GPU makes the cosine parts fast)
-Writes:  data/processed/jnlp/pairs_{pool}.pkl   (pandas DataFrame)
+Run:  python -m src.jnlp.pairs --pool train|dev|test [--full-pool]   (GPU makes the cosine parts fast)
+Writes:  data/processed/jnlp/pairs_{pool}[_full].pkl   (pandas DataFrame)
 """
 import argparse
 import re
@@ -38,7 +50,7 @@ import numpy as np
 from src.jnlp.common import OUT, load_pickle, save_pickle, split_queries, test_queries, train_labels
 from src.preprocess import load_json, TEST_LABELS, tokenize
 
-K1, B = 0.9, 0.4
+K1, B = 3.0, 1.0
 DEPTH = {"train": 500, "dev": 200, "test": 200}
 BINS = [f"bin_{i / 10:.2f}_{(i + 1) / 10:.2f}" for i in range(10)]
 PROP_FEATURES = ["prop_max_cos_sim_sents", "prop_max_cos_sim_paras", "prop_max_jaccard_sents",
@@ -52,21 +64,29 @@ PUNCT = str.maketrans("", "", string.punctuation)
 
 # ---------------- candidate pools ----------------
 
-def pool_members(pool):
-    """(queries, candidates, set_name, gold labels {query: [cited]} or None)."""
+def pool_members(pool, full=False):
+    """(queries, candidates, set_name, gold labels {query: [cited]} or None).
+
+    full=True (dev/test): every case in the folder; bm25_pool still skips the query itself.
+    """
     labels = train_labels()
+    if full and pool == "train":
+        raise ValueError("--full-pool is for dev and test only")
     if pool == "train":
         cands = sorted({c for v in labels.values() for c in v})
         return sorted(labels), cands, "train", labels
     if pool == "dev":
         _, dev, dev_labels = split_queries("dev")
+        if full:
+            from src.jnlp.common import SETS
+            return dev, sorted(p.name for p in SETS["train"].glob("*.txt")), "train", dev_labels
         return dev, sorted({c for v in dev_labels.values() for c in v}), "train", dev_labels
     if pool == "test":
         from src.jnlp.common import SETS
         qs = test_queries()
         files = sorted(p.name for p in SETS["test"].glob("*.txt"))
         gold = load_json(TEST_LABELS) if TEST_LABELS.exists() else None
-        return qs, [f for f in files if f not in set(qs)], "test", gold
+        return qs, (files if full else [f for f in files if f not in set(qs)]), "test", gold
     raise ValueError(pool)
 
 
@@ -283,12 +303,16 @@ def tfidf_features(pairs, info, train_info):
         pairs[name] = np.asarray(m[qi].multiply(m[ci]).sum(1)).ravel()
 
 
-def build(pool):
+def pool_file(pool, full=False):
+    return OUT / f"pairs_{pool}{'_full' if full else ''}.pkl"
+
+
+def build(pool, full=False):
     import pandas as pd
     import torch
     from tqdm import tqdm
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    queries, cands, set_name, gold = pool_members(pool)
+    queries, cands, set_name, gold = pool_members(pool, full)
     cases = load_pickle(OUT / f"cases_{set_name}.pkl")
     neural = load_pickle(OUT / f"neural_{set_name}.pkl")
     from src.jnlp.common import SETS
@@ -324,14 +348,18 @@ def build(pool):
         print(f"{pool}: BM25 top-{DEPTH[pool]} recall {pairs['match'].sum() / n_gold:.4f} "
               f"({pairs['match'].sum()}/{n_gold})")
     save_pickle({"pairs": pairs, "gold": {q: gold[q] for q in queries} if gold else None},
-                OUT / f"pairs_{pool}.pkl")
-    print(f"{pool}: {len(pairs)} pairs, {len(queries)} queries")
+                pool_file(pool, full))
+    print(f"{pool}{' (full pool)' if full else ''}: {len(pairs)} pairs, {len(queries)} queries, "
+          f"{len(cands)} candidates")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pool", choices=list(DEPTH), required=True)
-    build(ap.parse_args().pool)
+    ap.add_argument("--full-pool", action="store_true",
+                    help="dev/test: all cases in the folder, not only cited / non-query ones")
+    args = ap.parse_args()
+    build(args.pool, args.full_pool)
 
 
 if __name__ == "__main__":
