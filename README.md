@@ -26,7 +26,7 @@ it fails, and improve on it. Only open-source / open-weight models are used.
 2. [Setup](#setup)
 3. [Task 1: JNLP baseline](#task-1-jnlp-baseline)
 4. [Task 2: Fusion3 baseline](#task-2-fusion3-baseline)
-5. [Running on the GPU cluster](#running-on-the-gpu-cluster)
+5. [Running on ant (no SLURM)](#running-on-ant-no-slurm) and [on a SLURM cluster](#running-on-a-slurm-gpu-cluster)
 6. [Evaluation rules](#evaluation-rules)
 7. [Results so far](#results-so-far)
 8. [References](#references)
@@ -44,7 +44,8 @@ src/
 ├── validate_data.py      checks Task 1 files, writes the dev split
 ├── bm25.py, citation_queries.py, rerank.py, cutoff.py
 │                         Task 1 lexical pipeline (in progress, some TODOs)
-slurm/                    job scripts for the university GPU cluster
+bin/                      run_task1.sh, run_task2.sh: all stages in order, no SLURM (ant + tmux)
+slurm/                    job scripts for a SLURM GPU cluster
 tests/                    unit tests:  python -m unittest discover tests
 requirements.txt          CPU packages
 requirements-gpu.txt      GPU / model packages (both baselines)
@@ -90,10 +91,22 @@ data/
                                 github.com/dzcurran/COLIEE_2024_Task1 → files/
 ```
 
-`data/task2` can live elsewhere: set `COLIEE_TASK2=/path/to/task2`.
+`data/task2` can live elsewhere: set `COLIEE_TASK2=/path/to/task2`. If the Task 2 folders sit
+straight in `data/` (`data/task2_train_files_2026/`, `data/task2_test_files_2026/`,
+`data/task2_test_labels_2026.json`), use `COLIEE_TASK2=data`; `bin/run_task2.sh` sets this by itself.
 
-**Hugging Face.** Task 2 uses `meta-llama/Llama-3.1-8B-Instruct`, which is gated: accept Meta's
-license on its Hugging Face page, then run `huggingface-cli login` once on the machine.
+**Hugging Face.** Task 2 uses `meta-llama/Llama-3.1-8B-Instruct`, which is gated. Do this early,
+because Meta's approval is not always instant:
+
+1. On huggingface.co, open the model page and accept Meta's licence (same account as step 2).
+2. Make a token with read access at huggingface.co/settings/tokens.
+3. On the GPU machine, with the venv active: `huggingface-cli login` and paste the token.
+4. Check: `python -c "from huggingface_hub import hf_hub_download as d; d('meta-llama/Llama-3.1-8B-Instruct', 'config.json')"`
+   prints a path once access is granted. `bin/run_task2.sh` runs the same check first.
+
+On the USM servers, point the model cache at netstore (course "Using CS Servers" slide), e.g. in
+`~/.bashrc`: `export HF_HOME=/path/on/netstore/hf_cache`. The run scripts use `HF_HOME` if set,
+otherwise `.hf_cache/` in the repo. Remove models when done: `huggingface-cli delete-cache`.
 
 ## Task 1: JNLP baseline
 
@@ -130,7 +143,30 @@ sbatch -p <partition> -A <account> slurm/task1_jnlp.sbatch
 
 **Candidate pools.** train = all train queries × all 5,857 cited train cases (top 500);
 dev = dev queries × the cases dev queries cite (top 200); test = test queries × test cases that
-are not queries (top 200).
+are not queries (top 200). The dev and test pools copy the shape of the official test set, whose
+non-query files are exactly the cases its queries cite. Two costs to state in the paper:
+
+- the dev pool is chosen with the dev answers;
+- the test pool drops the 25 test answers that are themselves test queries (25 of 1,750 gold
+  pairs can never be found).
+
+`--full-pool` builds the honest versions instead (every case in the folder except the query
+itself) and saves them separately (`pairs_<pool>_full.pkl`, `results_<split>_full.json`):
+
+```bash
+python -m src.jnlp.pairs --pool dev --full-pool
+python -m src.jnlp.model --split dev --full-pool
+```
+
+In the full pools most candidates are cited by no evaluated query, so UMNLP's "best query for
+every candidate" fallback adds false positives there. `src.jnlp.model` therefore also reports
+`infer1_nofb` and `infer2_nofb`, the same rules without that fallback.
+
+**BM25 settings.** k1 = 3.0, b = 1.0 (TQM, COLIEE 2024 1st place), whole query case as the query.
+Pyserini's defaults (k1 = 0.9, b = 0.4) gave 0.650 recall at 500 on the train pool, below the
+0.723 JNLP reports; TQM's setting gives 0.750. Porter stemming and dropping the case header
+(text before `[1]`) both lowered recall slightly, so neither is used. We took TQM's published
+setting rather than tuning on our own queries.
 
 ## Task 2: Fusion3 baseline
 
@@ -165,7 +201,40 @@ Notes: train labels mix lists and comma-joined strings (`normalize_labels` fixes
 test set averages 2.94 gold paragraphs per case versus 1.28 in train, so we also report
 **dev_multi** (dev cases with 2+ gold paragraphs), which looks more like the test set.
 
-## Running on the GPU cluster
+## Running on ant (no SLURM)
+
+The USM servers (ant, mosquito, wasp, locust) have no job queue: run the stages in tmux so they
+keep going after you disconnect.
+
+```bash
+ssh firstname.lastname@ant.cs.usm.maine.edu
+nvidia-smi                                   # pick a less busy server if the GPU is near 100%
+git clone https://github.com/grAceKalonji/coliee-task1.git && cd coliee-task1
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt -r requirements-gpu.txt   # CUDA torch first, see Setup
+python -m spacy download en_core_web_sm
+free -g                                      # Task 1 keeps a few GB of embeddings in memory
+```
+
+Copy the data in (FileZilla, `scp` or `rsync`, see step 2 below), then:
+
+```bash
+tmux new -s coliee
+source .venv/bin/activate
+bash bin/run_task1.sh                        # Task 1, all stages, dev then test
+FULL_POOL=1 bash bin/run_task1.sh            # also the full dev pool
+bash bin/run_task2.sh dev                    # Task 2 Fusion3 on dev (needs the Llama login)
+```
+
+Detach with Ctrl+b then d, reattach with `tmux attach -t coliee`. Each run writes a log to
+`logs/`. Stages that already finished are skipped, so a crashed run can simply be started again.
+Task 2 needs about 16-24 GB of GPU memory (ant's RTX A5000 has 24 GB); run the two tasks one
+after the other, not at the same time, on a 24 GB card.
+
+If you change the BM25 settings or pools, delete `data/processed/jnlp/pairs_*.pkl` first, or the
+old candidate pools are reused.
+
+## Running on a SLURM GPU cluster
 
 Jobs run through SLURM. Replace `USER@CLUSTER`, `<partition>` and `<account>` with our values
 (`sinfo -s` lists partitions; `sacctmgr show assoc user=$USER format=account,partition` lists accounts).
@@ -174,8 +243,8 @@ Jobs run through SLURM. Replace `USER@CLUSTER`, `<partition>` and `<account>` wi
 
 ```bash
 ssh USER@CLUSTER
-git clone https://github.com/grAceKalonji/coliee_487.git
-cd coliee_487
+git clone https://github.com/grAceKalonji/coliee-task1.git
+cd coliee-task1
 mkdir -p data/task2 data/umnlp data/processed/jnlp
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt -r requirements-gpu.txt
@@ -186,9 +255,9 @@ huggingface-cli login            # for Llama (Task 2)
 **2. Copy the data from your laptop** (PowerShell; paths are where the data sits on your machine):
 
 ```powershell
-scp -r <Task1 folder>\task1_train_files_2026 <Task1 folder>\task1_test_files_2026 <Task1 folder>\task1_test_labels_2026.json <Task1 folder>\task1_test_no_labels_2026.json USER@CLUSTER:coliee_487/data/
-scp -r <Task2 folder>\* USER@CLUSTER:coliee_487/data/task2/
-scp <path to>\t5_train_data.csv USER@CLUSTER:coliee_487/data/umnlp/
+scp -r <Task1 folder>\task1_train_files_2026 <Task1 folder>\task1_test_files_2026 <Task1 folder>\task1_test_labels_2026.json <Task1 folder>\task1_test_no_labels_2026.json USER@CLUSTER:coliee-task1/data/
+scp -r <Task2 folder>\* USER@CLUSTER:coliee-task1/data/task2/
+scp <path to>\t5_train_data.csv USER@CLUSTER:coliee-task1/data/umnlp/
 ```
 
 **3. Submit, watch, collect.**
@@ -203,7 +272,7 @@ scancel <jobid>                                       # stop a job
 ```
 
 ```powershell
-scp -r USER@CLUSTER:coliee_487/runs .\runs_cluster    # bring results back to the laptop
+scp -r USER@CLUSTER:coliee-task1/runs .\runs_cluster    # bring results back to the laptop
 ```
 
 ## Evaluation rules
@@ -224,11 +293,16 @@ python -m src.evaluate runs/<file>.json --test    # test (final numbers only)
 **Task 1 — BM25 candidate recall** (share of gold cited cases inside the pool the classifier sees;
 caps the system's recall):
 
-| Pool | Top 200 | Top 500 |
-|---|---|---|
-| train (2,001 queries) | 0.538 | 0.650 (JNLP reports 0.723) |
-| dev (400 queries) | 0.723 | 0.863 |
-| test (400 queries) | 0.664 | 0.795 |
+| Pool | Candidates | Top 200 | Top 500 |
+|---|---|---|---|
+| train (2,001 queries) | 5,857 | 0.655 | 0.750 (JNLP reports 0.723) |
+| dev (400 queries) | 1,414 | 0.822 | |
+| dev, full pool | 7,708 | 0.637 | |
+| test (400 queries) | 1,448 | 0.751 | |
+| test, full pool | 1,848 | 0.739 | |
+
+BM25 k1 = 3.0, b = 1.0. With Pyserini's defaults (k1 = 0.9, b = 0.4) the numbers were 0.538 /
+0.650 on train, 0.723 on dev and 0.664 on test at top 200.
 
 JNLP F1 reproduction: pending (cluster run).
 
