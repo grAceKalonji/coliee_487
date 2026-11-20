@@ -1,8 +1,8 @@
 # Task 2 Fusion3 reproduction (GPU node only). Install a CUDA build of torch first,
 # matching the cluster's CUDA version: https://pytorch.org/get-started/locally/
 torch>=2.3
-transformers>=4.45
-peft>=0.12
+transformers==4.51.3   # 5.x broke Task 2 (warmup_ratio removed; DeBERTa trained into NaN). Supports Qwen3.
+peft==0.15.2
 bitsandbytes>=0.43
 accelerate>=0.33
 sentencepiece        # DeBERTa-v3 tokenizer

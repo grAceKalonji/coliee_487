@@ -64,6 +64,8 @@ def predict(model, tok, cases, case_ids, entail_id, device, batch_size=32):
                   truncation=True, max_length=512, padding=True, return_tensors="pt").to(device)
         with torch.no_grad():
             prob = torch.softmax(model(**enc).logits.float(), dim=-1)[:, entail_id]
+        if not torch.isfinite(prob).all():
+            raise RuntimeError("DeBERTa produced NaN/inf scores")
         for (c, p), v in zip(chunk, prob.tolist()):
             out.setdefault(c, {})[p] = v
     return out
@@ -76,7 +78,8 @@ def train(cases, labels, fit_ids, out_dir, batch_size=16, lr=2e-5):
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tok = AutoTokenizer.from_pretrained(CHECKPOINT)
-    model = AutoModelForSequenceClassification.from_pretrained(CHECKPOINT).to(device)
+    # full precision: DeBERTa-v3 turns into NaN when trained in float16 (what went wrong on 2026-12-12)
+    model = AutoModelForSequenceClassification.from_pretrained(CHECKPOINT, torch_dtype=torch.float32).to(device)
     entail_id, neutral_id = label_ids(model.config)
 
     fit, val = hold_out(fit_ids)
@@ -95,7 +98,9 @@ def train(cases, labels, fit_ids, out_dir, batch_size=16, lr=2e-5):
                       [clip_words(cases[c]["paragraphs"][p], PARA_WORDS) for c, p, _ in batch],
                       truncation=True, max_length=512, padding=True, return_tensors="pt").to(device)
             y = torch.tensor([entail_id if lab else neutral_id for _, _, lab in batch], device=device)
-            loss = torch.nn.functional.cross_entropy(model(**enc).logits, y)
+            loss = torch.nn.functional.cross_entropy(model(**enc).logits.float(), y)
+            if not torch.isfinite(loss):
+                raise RuntimeError(f"DeBERTa loss is NaN/inf in epoch {epoch + 1}: stopping")
             loss.backward()
             opt.step()
             sched.step()
@@ -127,7 +132,7 @@ def main(argv=None):
         train(train_cases, labels, fit_ids, out_dir)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tok = AutoTokenizer.from_pretrained(out_dir)
-    model = AutoModelForSequenceClassification.from_pretrained(out_dir).to(device)
+    model = AutoModelForSequenceClassification.from_pretrained(out_dir, torch_dtype=torch.float32).to(device)
     entail_id, _ = label_ids(model.config)
     eval_ids = sorted(next(iter(gold_sets.values())))
     save_scores(predict(model, tok, eval_cases, eval_ids, entail_id, device), "deberta", args.split)

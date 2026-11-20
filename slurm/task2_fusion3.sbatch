@@ -19,9 +19,9 @@ mkdir -p logs
 # module load cuda/<version>          # if the cluster uses environment modules
 source .venv/bin/activate
 export HF_HOME=${HF_HOME:-$PWD/.hf_cache}   # model downloads
-# export HF_TOKEN=...                 # needed for meta-llama/Llama-3.1-8B-Instruct (gated); better: huggingface-cli login once
+# Fusion3-4B uses ungated models; a Hugging Face login is only needed for the original (Llama-3.1-8B) reference row
 
 python -m src.task2.nli        --split "$SPLIT"
-python -m src.task2.llm_scorer --model qwen  --split "$SPLIT"
-python -m src.task2.llm_scorer --model llama --split "$SPLIT"
-python -m src.task2.fusion3    --split "$SPLIT"
+python -m src.task2.llm_scorer --model qwen3 --split "$SPLIT"     # Fusion3-4B (4B limit)
+python -m src.task2.llm_scorer --model phi   --split "$SPLIT"
+python -m src.task2.fusion3    --split "$SPLIT" --models qwen3 phi deberta

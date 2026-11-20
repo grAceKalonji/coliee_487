@@ -1,7 +1,8 @@
 """Fusion3 (AIIRLab @ COLIEE 2026): union of three models' selections. Task 2 baseline.
 
 Each model selects its own paragraphs, then the union is returned:
-    llama, qwen:  log P(YES) - log P(NO) > 0, else top-1   (DECISIONS.md D21)
+    qwen3, phi (Fusion3-4B) and llama, qwen (original):
+                  log P(YES) - log P(NO) > 0, else top-1   (DECISIONS.md D21)
     deberta:      P(entailment) > 0.9, else top-1           (paper)
 Reads the score files written by src.task2.llm_scorer and src.task2.nli; runs on CPU.
 
@@ -9,6 +10,7 @@ Run:
     python -m src.task2.fusion3 --split dev
     python -m src.task2.fusion3 --split test             # final numbers only
     python -m src.task2.fusion3 --split dev --models qwen_full llama_full deberta
+    (default --models: qwen3 phi deberta = Fusion3-4B)
 Writes:  runs/task2/pred_<split>_fusion3.json
 """
 import argparse
@@ -18,7 +20,7 @@ from src.preprocess import load_json, save_json
 from src.task2.data import RUNS, TEST_LABELS, TRAIN_LABELS, make_splits, normalize_labels
 from src.task2.scores import load_scores, select_threshold
 
-THRESHOLDS = {"llama": 0.0, "qwen": 0.0, "deberta": 0.9}
+THRESHOLDS = {"qwen3": 0.0, "phi": 0.0, "llama": 0.0, "qwen": 0.0, "deberta": 0.9}
 
 
 def threshold_for(name):
@@ -54,7 +56,7 @@ def report(name, preds, golds):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--split", choices=["dev", "test"], required=True)
-    ap.add_argument("--models", nargs="+", default=["llama", "qwen", "deberta"])
+    ap.add_argument("--models", nargs="+", default=["qwen3", "phi", "deberta"])   # Fusion3-4B
     args = ap.parse_args(argv)
 
     golds = gold_sets(args.split)

@@ -11,9 +11,9 @@ Paper setup (AIIRLab @ COLIEE 2026, pp. 92-93):
 Choices the paper leaves open are listed in docs/DECISIONS.md D21.
 
 GPU only. Run (from repo root, on the GPU node):
-    python -m src.task2.llm_scorer --model qwen  --split dev
-    python -m src.task2.llm_scorer --model llama --split dev
-    python -m src.task2.llm_scorer --model qwen  --split test
+    python -m src.task2.llm_scorer --model qwen3 --split dev     # Fusion3-4B (in scope)
+    python -m src.task2.llm_scorer --model phi   --split dev
+    python -m src.task2.llm_scorer --model qwen  --split dev     # original Fusion3, reference only
 Writes:
     checkpoints/task2/<model>_<split>/      LoRA adapter (gitignored)
     runs/task2/scores/<model>_<split>.json  {case: {pid: score}}
@@ -27,9 +27,20 @@ from pathlib import Path
 from src.task2.scores import hold_out, pairs, save_scores, setup
 
 MODELS = {
+    # in scope (4B parameter limit): Fusion3-4B
+    "qwen3": "Qwen/Qwen3-4B",                       # 4.0B, replaces Qwen2.5-7B
+    "phi": "microsoft/Phi-3.5-mini-instruct",       # 3.8B, not gated, replaces Llama-3.1-8B
+    # original Fusion3, reference only (over the limit; needs the instructor's OK)
     "llama": "meta-llama/Llama-3.1-8B-Instruct",
     "qwen": "Qwen/Qwen2.5-7B-Instruct",
 }
+# LoRA targets: Phi-3 fuses q/k/v and gate/up into single layers, the others do not
+LORA_TARGETS = {
+    "phi": ["qkv_proj", "o_proj", "gate_up_proj", "down_proj"],
+}
+DEFAULT_TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+# chat-template options: Qwen3 must answer directly, without its <think> block (others ignore this)
+TEMPLATE_KW = {"enable_thinking": False}
 SYSTEM = ("You are a legal expert. Determine whether the PARAGRAPH below logically entails "
           "(supports / is the basis for) the DECISION FRAGMENT. Answer with exactly one word: "
           "'YES' if it entails, or 'NO' if it does not.")
@@ -80,10 +91,17 @@ def load_base(name):
 
 def encode_example(tok, msgs, max_len=4096):
     """Token ids + labels with the loss only on the assistant answer."""
-    prompt = tok.apply_chat_template(msgs[:-1], tokenize=False, add_generation_prompt=True)
-    full = tok.apply_chat_template(msgs, tokenize=False)
+    prompt = tok.apply_chat_template(msgs[:-1], tokenize=False, add_generation_prompt=True, **TEMPLATE_KW)
+    full = tok.apply_chat_template(msgs, tokenize=False, **TEMPLATE_KW)
     p_ids = tok(prompt, add_special_tokens=False)["input_ids"]
-    f_ids = tok(full, add_special_tokens=False)["input_ids"][:max_len]
+    f_ids = tok(full, add_special_tokens=False)["input_ids"]
+    if f_ids[:len(p_ids)] != p_ids:
+        # some templates render the last assistant turn differently from the generation prompt
+        # (e.g. Qwen3's empty <think> block); then append the answer to the exact scoring prompt
+        f_ids = p_ids + tok(msgs[-1]["content"], add_special_tokens=False)["input_ids"]
+        if tok.eos_token_id is not None:
+            f_ids.append(tok.eos_token_id)
+    f_ids = f_ids[:max_len]
     labels = [-100] * min(len(p_ids), len(f_ids)) + f_ids[len(p_ids):]
     return {"input_ids": f_ids, "labels": labels[:len(f_ids)]}
 
@@ -110,7 +128,7 @@ def train(model_key, cases, labels, fit_ids, out_dir, truncate=True):
     model = prepare_model_for_kbit_training(model)
     model = get_peft_model(model, LoraConfig(
         r=16, lora_alpha=32, lora_dropout=0.05, task_type="CAUSAL_LM",
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]))
+        target_modules=LORA_TARGETS.get(model_key, DEFAULT_TARGETS)))
 
     fit, val = hold_out(fit_ids)
 
@@ -149,12 +167,14 @@ def score(model_key, adapter_dir, cases, case_ids, truncate=True, batch_size=8):
         chunk = items[i:i + batch_size]
         prompts = [tok.apply_chat_template(messages(cases[c]["fragment"], cases[c]["paragraphs"][p],
                                                     truncate=truncate),
-                                           tokenize=False, add_generation_prompt=True)
+                                           tokenize=False, add_generation_prompt=True, **TEMPLATE_KW)
                    for c, p in chunk]
         enc = tok(prompts, return_tensors="pt", padding=True, add_special_tokens=False).to(model.device)
         with torch.no_grad():
             logp = torch.log_softmax(model(**enc).logits[:, -1, :].float(), dim=-1)
         s = logp[:, yes_ids].max(dim=1).values - logp[:, no_ids].max(dim=1).values
+        if not torch.isfinite(s).all():
+            raise RuntimeError(f"{model_key}: NaN/inf scores in batch {i // batch_size}")
         for (c, p), v in zip(chunk, s.tolist()):
             out.setdefault(c, {})[p] = v
     return out
