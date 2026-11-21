@@ -12,7 +12,7 @@ numpy
 # Task 1 JNLP reproduction (src/jnlp)
 spacy>=3.7           # then: python -m spacy download en_core_web_sm
 nltk
-datasets
+datasets==3.6.0      # 5.x needs huggingface-hub >= 1.31, which transformers 4.51.3 cannot use
 pandas
 scipy
 scikit-learn
