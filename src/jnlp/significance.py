@@ -13,7 +13,8 @@ the same baseline.
 Run:   python -m src.jnlp.significance --split dev
        python -m src.jnlp.significance --split test
        (--baseline rf_infer2 and --systems rerank_rf_tuned ... to pick files; default: every *tuned* run)
-Reads: runs/jnlp/pred_<split>_<name>.json   Writes: runs/jnlp/significance_<split>.json
+Reads: runs/jnlp/pred_<split>_<name>.json
+Writes: runs/jnlp/significance_<split>.json (significance_<split>_vs_<baseline>.json for another baseline)
 """
 import argparse
 
@@ -124,7 +125,8 @@ def main():
               f"[{r['ci95'][0]:+.4f}, {r['ci95'][1]:+.4f}] {r['p_randomization']:7.4f} "
               f"{r['p_holm']:7.4f} {r['p_ttest_per_query']:8.4f}{star}")
     print("\n* = better or worse than the baseline at p < 0.05 after Holm correction")
-    out = RUN_DIR / f"significance_{args.split}.json"
+    suffix = "" if args.baseline == "rf_infer2" else f"_vs_{args.baseline}"   # extra comparisons keep their own file
+    out = RUN_DIR / f"significance_{args.split}{suffix}.json"
     save_json({"baseline": args.baseline, "baseline_f1": base_f1, "rounds": ROUNDS, "seed": SEED,
                "n_queries": len(labels), "systems": rows}, out)
     print(f"Saved {out}")
