@@ -17,7 +17,7 @@ open-weight models of 4B parameters or fewer**. BM25 picks the first candidates 
 | Task | Baseline we rebuilt | Its paper (test F1) | Our rebuild (test F1) | Our best (test F1) | 2026 winner |
 |---|---|---|---|---|---|
 | 1 | JNLP (RandomForest on UMNLP's proposition features) | 0.4126 | 0.4204 | **0.4373** (+ Qwen3-Reranker-4B, 1b) | NOWJ 0.4220 |
-| 2 | AIIRLab Fusion3 (Llama-8B + Qwen-7B + DeBERTa) | 0.4706 | 0.3778 (Fusion3-4B, 4B models) | see [2b](#task-2-improvement-2b) | IAI 0.4899 |
+| 2 | AIIRLab Fusion3 (Llama-8B + Qwen-7B + DeBERTa) | 0.4706 | 0.3778 (Fusion3-4B, 4B models) | **0.4901** (merge rule tuned on dev_multi, 2b) | IAI 0.4899 |
 
 The short version:
 - **Task 1:** adding Qwen3-Reranker-4B's score to JNLP's classifier score is the one change that
@@ -25,7 +25,10 @@ The short version:
   for 8 comparisons). LambdaMART on the same features and a tuned cutoff did not help.
 - **Task 2:** with the 8B/7B models swapped for 4B ones, Fusion3's "union of every model's picks"
   falls apart (0.3778), even though Qwen3-4B on its own gets 0.4504. The union adds up every
-  model's wrong picks. Improvement 2b replaces the union with a merge rule chosen on dev.
+  model's wrong picks. Improvement 2b replaces the union with a merge rule chosen on dev_multi
+  (average Qwen3's and Phi's probabilities, keep paragraphs within 70% of the case's best) and gets
+  0.4901 on test (+0.112 over the union, p = 0.004), above the original 8B Fusion3's 0.4706. The
+  same search picked on plain dev does not hold up on test (0.3943), and why is one of our findings.
 
 ---
 
@@ -96,7 +99,8 @@ paired significance test ([Evaluation rules](#evaluation-rules)).
 - **2a.** Fusion3-4B vs each of its models alone: the union scores below Qwen3-4B alone on dev and
   test ([Results](#results)).
 - **2b.** Replace the union with a merge rule tuned on dev, and separately on dev_multi (dev cases
-  with 2+ gold paragraphs, which look more like the 2026 test set).
+  with 2+ gold paragraphs, which look more like the 2026 test set). **Tuned on dev_multi: 0.4901 on
+  test, significantly better than the union. Tuned on dev: 0.3943, no better than the union.**
 
 ## Repository layout
 
@@ -360,6 +364,8 @@ python -m src.task2.fusion_tuned --split dev     # search the rules, save the tw
 python -m src.task2.fusion_tuned --split test    # apply them once + significance tests
 ```
 
+(If the Task 2 folders sit straight in `data/`, put `COLIEE_TASK2=data` in front of both commands.)
+
 CPU only, from the saved score files, so nothing is retrained. Every score is first turned into a
 probability (sigmoid of log P(YES) - log P(NO) for the LLMs; DeBERTa already gives one). Then two
 kinds of rule are searched, both keeping Fusion3's "top paragraph if nothing passes" fallback:
@@ -548,8 +554,11 @@ What these say:
   features don't have.
 - **It works as a nudge, not as a replacement.** Dev F1 is best at the smallest weight and drops as
   the reranker gets more say: 0.370 at w = 0.1, 0.353 at w = 1, 0.299 at w = 100 (reranker only).
-- **Most of the gain goes through the fallback rule.** Without the fallback the reranker adds only
-  +0.005 on test (0.3956 → 0.4005).
+- **The gain comes from the reranker, not the tuned cutoff.** With the exact same cutoff on both
+  sides (RF + tuned cutoff vs RF + reranker + tuned cutoff), it is still +0.016 on test
+  (95% interval +0.005 to +0.027, p = 0.006).
+- **Most of the gain goes through the fallback rule.** Without the fallback on either side the
+  reranker adds only +0.005 on test (0.3956 → 0.4005), which is not significant (p = 0.22).
 - **The per-query t-test is not significant** (p = 0.17 on test), while the micro-F1 test is. The
   gain seems to sit in queries with many gold cases, which micro F1 weighs more.
 - **LambdaMART is worse than RF** with the same features. Reordering doesn't help when the features
@@ -557,7 +566,8 @@ What these say:
   probabilities, which is probably why the reranker barely changes its order (on test, without the
   fallback, LambdaMART with and without the reranker give the same F1, 0.3307).
 
-Files: `runs/jnlp/results_{dev,test}_tuned.json`, `runs/jnlp/significance_{dev,test}.json`.
+Files: `runs/jnlp/results_{dev,test}_tuned.json`, `runs/jnlp/significance_{dev,test}.json`,
+`runs/jnlp/significance_test_vs_rf_tuned.json`, `runs/jnlp/significance_test_vs_rf_tuned_nofb.json`.
 
 **Task 2: Fusion3-4B** (micro F1):
 
@@ -568,11 +578,36 @@ Files: `runs/jnlp/results_{dev,test}_tuned.json`, `runs/jnlp/significance_{dev,t
 | Qwen3-4B alone | 0.5288 | 0.4551 | 0.4504 | |
 | **Fusion3-4B (union)** | 0.3813 | 0.3846 | 0.3778 | |
 | Original Fusion3 (8B + 7B, not run) | | | | 0.4706 |
-| 2b, tuned on dev | | | | |
-| 2b, tuned on dev_multi | | | | |
+| 2b, tuned on dev: mean(Qwen3, Phi) ≥ 0.95 × best | 0.6391 | 0.4882 | 0.3943 | |
+| **2b, tuned on dev_multi: mean(Qwen3, Phi) ≥ 0.7 × best** | 0.5989 | **0.5644** | **0.4901** | |
+| 2026 winner (IAI) | | | | 0.4899 |
 
 The union is worse than its best model on every split: test precision 0.283, recall 0.568.
 Qwen3-4B alone gets within 0.02 of the original Fusion3 with models about half the size.
+
+**2b on test** (randomization test on micro F1, Holm-corrected over the 4 comparisons):
+
+| 2b rule | vs | Gain | 95% interval | p | p (Holm) |
+|---|---|---|---|---|---|
+| tuned on dev_multi | Fusion3-4B union | **+0.112** | +0.047 to +0.179 | 0.004 | **0.015** |
+| tuned on dev_multi | Qwen3-4B alone | +0.040 | +0.005 to +0.076 | 0.033 | 0.099 |
+| tuned on dev | Fusion3-4B union | +0.017 | -0.064 to +0.096 | 0.80 | 0.80 |
+| tuned on dev | Qwen3-4B alone | -0.056 | -0.106 to -0.004 | 0.037 | 0.099 |
+
+What these say:
+- **Both searches picked the same kind of rule**: average Qwen3's and Phi's probabilities, drop
+  DeBERTa, and keep every paragraph close to the case's best one. Neither picked a tuned union.
+  A relative cutoff lets the number of kept paragraphs change from case to case.
+- **Where the cutoff sits is what matters.** Tuned on dev (1.28 gold paragraphs per case) the rule
+  keeps only paragraphs within 5% of the best, so on test (2.94 gold per case) recall drops to 0.282.
+  Tuned on dev_multi it keeps paragraphs within 30%, and recall on test is 0.463 at precision 0.521.
+- **The dev_multi rule beats the union clearly** (significant after correction), and lands above
+  the original 8B/7B Fusion3 (0.4706) and level with this year's winner (0.4899). Against Qwen3-4B
+  alone the gain (+0.040) is not significant after correction.
+- dev_multi is only 33 cases, so this rests on a small tuning set; see [Limitations](#limitations).
+
+Files: `runs/task2/tuned_fusion.json`, `runs/task2/pred_test_fusion_tuned_{dev,dev_multi}.json`,
+`runs/task2/significance_task2_test.json`.
 
 **Task 2: lexical reference model** (F1):
 
@@ -594,8 +629,10 @@ Qwen3-4B alone gets within 0.02 of the original Fusion3 with models about half t
   it into BM25's top 200, and nothing after BM25 can recover those (1d).
 - **The original Fusion3 was not run**, because its models are over the 4B limit, so we compare with
   its published number only.
-- **dev_multi is small** (only the dev cases with 2+ gold paragraphs), so a rule picked on it can be
-  noisy.
+- **2b rests on dev_multi, which is small** (33 cases). We tuned on it because the 2026 test set
+  has far more gold paragraphs per case than train (2.94 vs 1.28), and we report the rule tuned on
+  plain dev next to it, which fails on test. That gold-per-case figure comes from the test labels,
+  so choosing dev_multi used one fact about the test set, though not its answers.
 - **Instructor's pre-processing code.** We used our own extraction and did not compare it with the
   instructor's.
 
