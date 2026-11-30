@@ -498,6 +498,8 @@ scp -r USER@CLUSTER:coliee-task1/runs .\runs_cluster    # bring results back to 
   `src/task2/data.py`.
 - **Everything is tuned on dev**: cutoffs, the reranker weight, the merge rule. Test labels are used
   once per final system, for the numbers we report.
+- **Unit tests:** `python -m unittest discover tests` (CPU, no data needed). GitHub runs them on
+  every push and pull request (`.github/workflows/tests.yml`).
 - Score any Task 1 prediction file `{query: [case, ...]}`:
 
 ```bash
