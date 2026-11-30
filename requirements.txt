@@ -1,3 +1,11 @@
-# Stages 1-3 and 5-6 use only the Python standard library.
-# Stage 4 (reranking) only:
+# CPU packages: the lexical / feature parts of both tasks and the unit tests
+# (python -m unittest discover tests). Model code (T5, embeddings, Llama/Qwen, DeBERTa,
+# spaCy) needs requirements-gpu.txt as well.
+# torch: on a CPU-only machine install the small CPU build first:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+numpy
+scipy
+pandas
+scikit-learn        # src/jnlp pair features and classifiers
 lightgbm>=4.0
+torch               # src/jnlp/pairs.py vector maths (CPU is fine)
