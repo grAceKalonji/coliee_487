@@ -43,27 +43,29 @@ The short version:
 7. [Task 1: JNLP baseline](#task-1-jnlp-baseline)
 8. [Task 1: improvements](#task-1-improvements)
 9. [Task 2: Fusion3 baseline](#task-2-fusion3-baseline)
-10. [Task 2: improvement 2b](#task-2-improvement-2b)
-11. [Running on ant](#running-on-ant-no-slurm) and [on a SLURM cluster](#running-on-a-slurm-gpu-cluster)
-12. [Evaluation rules](#evaluation-rules)
-13. [Failure analysis](#failure-analysis)
-14. [Results](#results)
-15. [Limitations](#limitations)
-16. [Deliverables](#deliverables)
-17. [References](#references)
+10. [Task 2: the instructor's notebook at scale](#task-2-the-instructors-notebook-at-scale)
+11. [Task 2: improvement 2b](#task-2-improvement-2b)
+12. [Pre-processing: why we kept ours](#pre-processing-why-we-kept-ours)
+13. [Running on ant](#running-on-ant-no-slurm) and [on a SLURM cluster](#running-on-a-slurm-gpu-cluster)
+14. [Evaluation rules](#evaluation-rules)
+15. [Failure analysis](#failure-analysis)
+16. [Results](#results)
+17. [Limitations](#limitations)
+18. [Deliverables](#deliverables)
+19. [References](#references)
 
 ---
 
 ## Project requirements
 
-From the project sheet and the instructor's midpoint review.
+From the instructor's midpoint review.
 
 | Requirement | How we meet it | Status |
 |---|---|---|
 | Open-weight models only, **4B parameters or fewer** | Every model we train or report as ours is open-weight and 4B or smaller ([Models used](#models-used)). Task 2's original 8B/7B models are swapped for 3.8B/4B ones (Fusion3-4B). | Done |
-| Start from the instructor's `LLM1_SampleQwen.ipynb`, with our own model swapped in | [`notebooks/LLM1_SampleQwen.ipynb`](notebooks/LLM1_SampleQwen.ipynb): the instructor's two cells with Qwen3-4B, then the same pattern applied to one Task 2 case. The Task 2 LLM scorers and the Task 1 reranker load their models the same way. | Done |
+| Start from the instructor's `LLM1_SampleQwen.ipynb`, with our own model swapped in | [`notebooks/LLM1_SampleQwen.ipynb`](notebooks/LLM1_SampleQwen.ipynb): the instructor's two cells with Qwen3-4B, then the same pattern on one Task 2 case. [`src/task2/prompted.py`](#task-2-the-instructors-notebook-at-scale) runs both cells (zero-shot and one-shot) over every Task 2 dev and test pair, which gives the prompted-vs-fine-tuned comparison. | Done |
 | Study COLIEE winners, run their code, find where they fail, extend them | Task 1: JNLP (no code released) rebuilt on UMNLP's public code. Task 2: AIIRLab Fusion3 rebuilt from the paper. A failure analysis picked the improvements. | Done |
-| Pre-processing is the hardest part; the instructor has code | Our own extraction (`src/jnlp/extract.py`, `src/task2/data.py`). We have not compared it with the instructor's code yet. | Open |
+| Pre-processing is the hardest part; the instructor has code | We kept our own extraction (`src/jnlp/extract.py`, `src/task2/data.py`), because it reproduces both published systems: BM25 recall@500 0.750 on train (JNLP reports 0.723), Task 1 test F1 0.4204 (JNLP 0.4126), DeBERTa alone 0.3094 on Task 2 test (AIIRLab 0.33). The failure analysis puts most errors in ranking, not extraction. See [Pre-processing](#pre-processing-why-we-kept-ours). | Done (ours, justified) |
 | BM25 for initial candidate selection | BM25 (k1 = 3.0, b = 1.0) builds the Task 1 candidate pools; Task 2 uses it in the lexical reference model. | Done |
 | Fit neural, LLM-based, learning-to-rank and query-expansion methods into the project | See the next section. | Done |
 | Deliverables: GitHub repo, paper, presentation | See [Deliverables](#deliverables). | In progress |
@@ -72,10 +74,10 @@ From the project sheet and the instructor's midpoint review.
 
 | Technique | Task 1 (retrieve cited cases) | Task 2 (find entailing paragraphs) |
 |---|---|---|
-| **BM25** | First-stage candidates: top 500 (train) / top 200 (dev, test) per query | Lexical reference model |
+| **BM25** | First-stage candidates: top 500 (train) / top 200 (dev, test) per query | Not needed as a first stage: each case already comes with its candidates (the cited case's paragraphs, 32 per case on dev and 47 on test), and the original Fusion3 scores all of them too. BM25 is used in the lexical reference model |
 | **Neural** | T5 writes propositions; mpnet embeddings for proposition-paragraph similarity | DeBERTa-v3 NLI cross-encoder |
-| **Query expansion** | A proposition is an expanded version of the text around a hidden citation (T5, as in the baseline) | not used |
-| **LLM-based** | **1b:** Qwen3-Reranker-4B scores (proposition, candidate paragraph) pairs; its score is added to the classifier's | QLoRA YES/NO scorers (Qwen3-4B, Phi-3.5-mini) |
+| **Query expansion** | The baseline's propositions are query expansion: T5 turns the text around each hidden citation into a statement of the legal point, and those statements are what get matched against candidates. We kept T5 (see [Limitations](#limitations) for why 1a was not run) | not used: each case comes with its candidate paragraphs and the fragment is already the query |
+| **LLM-based** | **1b:** Qwen3-Reranker-4B scores (proposition, candidate paragraph) pairs; its score is added to the classifier's | QLoRA YES/NO scorers (Qwen3-4B, Phi-3.5-mini); the same prompt with Qwen3-4B prompted only, zero- and one-shot, as in the instructor's notebook |
 | **Learning-to-rank** | RF / XGBoost on 26 pair features (pointwise, as JNLP). **1c:** LightGBM LambdaMART on the same features | LightGBM in the lexical reference model |
 | **Cutoff / selection** | UMNLP's inference rules, plus a cutoff tuned on dev | **2b:** a merge rule tuned on dev instead of "keep anything any model picked" |
 
@@ -115,7 +117,10 @@ src/
 │   └── significance.py   randomization test on micro F1 vs the baseline
 ├── task2/                Task 2: Fusion3-4B + CPU lexical reference model
 │   ├── llm_scorer.py, nli.py, fusion3.py                    baseline
+│   ├── prompted.py       the instructor's notebook at scale: Qwen3-4B zero- and one-shot
+│   ├── analyze.py        failure analysis of Fusion3-4B and 2b
 │   └── fusion_tuned.py   2b: merge rule tuned on dev
+├── run_info.py           records versions, GPU, commit and result files (runs/run_info.json)
 ├── preprocess.py         Task 1 data paths, tokenizer, dev split   (shared)
 ├── evaluate.py           micro P / R / F1 scorer                   (shared)
 ├── validate_data.py      checks Task 1 files, writes the dev split
@@ -357,6 +362,22 @@ Notes: train labels mix lists and comma-joined strings (`normalize_labels` fixes
 test set averages 2.94 gold paragraphs per case versus 1.28 in train, so we also report
 **dev_multi** (dev cases with 2+ gold paragraphs), which looks more like the test set.
 
+## Task 2: the instructor's notebook at scale
+
+```bash
+python -m src.task2.prompted --split dev --limit 3    # GPU smoke test, saves nothing
+python -m src.task2.prompted --split dev
+python -m src.task2.prompted --split test
+```
+
+This is `LLM1_SampleQwen.ipynb` run over the whole task: Qwen3-4B loaded the notebook's way
+(`AutoTokenizer` + `AutoModelForCausalLM`, half precision, `device_map="auto"`), with Fusion3's YES/NO
+prompt, **not fine-tuned**. Cell 1 of the notebook is zero-shot, so we run that; cell 2 is one-shot (a
+system message, one worked example, then the real question), so we run that too, with one gold pair from
+a training case as the example (seed 2026). Scoring and the keep rule are exactly Fusion3's, so the only
+difference from the fine-tuned Qwen3-4B row is the QLoRA step. Writes new files only:
+`runs/task2/scores/qwen3_{zeroshot,oneshot}_<split>.json` and `runs/task2/results_prompted_<split>.json`.
+
 ## Task 2: improvement 2b
 
 ```bash
@@ -378,6 +399,22 @@ The rule is picked once on dev and once on dev_multi, and both picks are run on 
 with the Fusion3-4B union and with Qwen3-4B alone (randomization test, Holm-corrected).
 Writes `runs/task2/tuned_fusion.json`, `pred_<split>_fusion_tuned_<dev|dev_multi>.json` and
 `significance_task2_test.json`.
+
+## Pre-processing: why we kept ours
+
+The instructor offered pre-processing code. We kept our own, for reasons we can show:
+
+- **It reproduces both published systems.** BM25 recall@500 on the train pool is 0.750 against the
+  0.723 JNLP reports; the Task 1 baseline scores 0.4204 on test against JNLP's 0.4126; DeBERTa alone
+  scores 0.3094 on Task 2 test against AIIRLab's 0.33. With results above or close to the papers,
+  the extraction is not what holds the systems back.
+- **The errors sit elsewhere.** In the Task 1 failure analysis, 48% of the missed dev gold is in the
+  candidate pool but ranked low, which is a ranking problem, not a text-extraction one.
+- **The choices were tested.** Porter stemming and dropping the case header (text before `[1]`) both
+  lowered BM25 recall, so neither is used.
+- **It fixes a data problem.** The Task 2 train labels mix lists and comma-joined strings;
+  `normalize_labels` handles both (`tests/test_task2.py`).
+- **Known weakness:** year extraction (see [Limitations](#limitations)).
 
 ## Running on ant (no SLURM)
 
@@ -475,6 +512,10 @@ python -m src.evaluate runs/<file>.json --test    # test (final numbers only)
   F1 (which tests the average per-query F1, a different number), and Holm-corrected p-values,
   because several systems are compared with the same baseline. p-values on dev are optimistic for
   tuned systems (dev is where they were tuned); the test ones are the ones we report.
+- **What produced the results.** `python -m src.run_info` writes `runs/run_info.json`: library
+  versions, Python, GPU, the git commit, and every result file with its time and SHA-256. Our runs:
+  ant, RTX A5000 (24 GB), Python 3.12.3, torch 2.14.1 (CUDA 12.6), transformers 4.51.3, peft 0.15.2,
+  datasets 3.6.0, lightgbm 4.7.0, scikit-learn 1.10.0, xgboost 3.4.1.
 
 ## Failure analysis
 
@@ -507,9 +548,54 @@ Other things we found:
   be true in real use.
 - 54 gold pairs have the cited case dated after the query, which looks like year-extraction noise.
 
-**Task 2.** The union is the problem. Each model keeps everything above its own fixed threshold, so
-the union collects every model's wrong picks: on dev it has recall 0.789 but precision 0.251. That
-led to 2b.
+**Task 2.** `python -m src.task2.analyze --split dev` (and `test`), CPU, from the saved scores.
+Report in `runs/task2/analysis_<split>.json`. Dev has 185 cases (32 paragraphs and 1.25 gold per
+case); test has 100 cases (47 paragraphs and 2.94 gold per case).
+
+*The union keeps too much, and most of the extra comes from single models, mostly DeBERTa.*
+
+| Union picks made by | dev picks | dev precision | test picks | test precision |
+|---|---|---|---|---|
+| 1 model | 361 | 0.075 | 367 | 0.142 |
+| 2 models | 147 | 0.197 | 130 | 0.315 |
+| all 3 models | 220 | 0.577 | 93 | 0.796 |
+
+The union keeps 3.94 paragraphs per dev case against 1.25 gold. Of the wrong picks only one model
+made, DeBERTa made 213 on dev (Phi 77, Qwen3 44) and 183 on test (Phi 100, Qwen3 32). DeBERTa keeps
+anything above P(entailment) 0.9, and it gives other paragraphs a mean probability of 0.144 on dev,
+about twice what the LLMs give (0.062 and 0.074); it keeps 2.89 paragraphs per dev case against
+Qwen3's 1.94.
+
+*On test the models are less sure about the gold paragraphs.* Mean probability on gold paragraphs vs
+the rest:
+
+| Model | dev gold | dev other | test gold | test other |
+|---|---|---|---|---|
+| Qwen3-4B | 0.633 | 0.062 | 0.401 | 0.049 |
+| Phi-3.5-mini | 0.644 | 0.074 | 0.472 | 0.106 |
+| DeBERTa | 0.749 | 0.144 | 0.480 | 0.173 |
+
+Other paragraphs stay low, but gold drops by 27% to 37%. With a fixed cutoff, fewer gold paragraphs
+pass: 43% of the test gold paragraphs (127 of 294) are kept by no model, against 21% on dev (49 of 232),
+and Qwen3 keeps nothing above 0 in 24 of the 100 test cases (its top-1 fallback is right in 7). They
+are not far away: some model ranks 61 of those 127 between 2nd and 5th, and only 36 lower than 10th.
+
+*Test cases have more gold paragraphs, and that is where everything loses.* 68 of the 100 test cases
+have 3 or more gold paragraphs (3.46 on average), against 8 of 185 dev cases. On those 68:
+
+| System | kept per case | P | R | F1 |
+|---|---|---|---|---|
+| Fusion3-4B union | 7.16 | 0.263 | 0.545 | 0.355 |
+| Qwen3-4B alone | 2.51 | 0.491 | 0.357 | 0.414 |
+| 2b tuned on dev | 1.31 | 0.640 | 0.243 | 0.352 |
+| 2b tuned on dev_multi | 2.91 | 0.500 | 0.421 | 0.457 |
+
+This is why the 2b rule tuned on dev fails on test: 152 of the 185 dev cases have exactly one gold
+paragraph, so the rule learned to keep about one (1.19 per case on those, F1 0.697), and on test it still
+keeps 1.31 where there are 3.46. The dev_multi rule keeps 2.91, the closest of the four to the real count.
+
+*Phi finds gold the others miss on test.* It is the only model to keep 31 of the test gold paragraphs
+(6 on dev). Both 2b rules, picked on dev, average Qwen3 with Phi.
 
 ## Results
 
@@ -576,6 +662,8 @@ Files: `runs/jnlp/results_{dev,test}_tuned.json`, `runs/jnlp/significance_{dev,t
 | DeBERTa NLI alone | 0.3937 | 0.2769 | 0.3094 | 0.33 |
 | Phi-3.5-mini alone | 0.4862 | 0.4222 | 0.4427 | |
 | Qwen3-4B alone | 0.5288 | 0.4551 | 0.4504 | |
+| Qwen3-4B prompted, zero-shot (notebook cell 1) | | | | |
+| Qwen3-4B prompted, one-shot (notebook cell 2) | | | | |
 | **Fusion3-4B (union)** | 0.3813 | 0.3846 | 0.3778 | |
 | Original Fusion3 (8B + 7B, not run) | | | | 0.4706 |
 | 2b, tuned on dev: mean(Qwen3, Phi) ≥ 0.95 × best | 0.6391 | 0.4882 | 0.3943 | |
@@ -624,9 +712,16 @@ Files: `runs/task2/tuned_fusion.json`, `runs/task2/pred_test_fusion_tuned_{dev,d
   test pool is built, but not how a real search would look.
 - **Dev pool.** The Task 1 dev pool is built from the cases dev queries cite, so dev F1 is lower than
   test F1 and not directly comparable to it.
-- **1a and 1d were not run.** Qwen3-4B writing the propositions (1a) is the natural next step, since
-  missed gold cases are almost never the best match for any proposition. 18% of gold cases never make
-  it into BM25's top 200, and nothing after BM25 can recover those (1d).
+- **1a and 1d were not run.** The failure analysis ranked the improvements: 48% of the missed dev gold
+  is already in the pool but ranked low, so we went after ranking first (1b, 1c, tuned cutoff), and 1b
+  worked. 1a (Qwen3-4B writing the propositions instead of T5) targets a smaller signal: missed gold
+  cases have a mean `max_overall` of 0.148 against 0.612 for found ones, so the propositions often do not
+  point at the right case. It would mean regenerating propositions for every hidden citation and
+  rebuilding the embeddings, the 26 features, the classifier and the reranker scores, and in our COS487
+  Part 3 work the LLM-generated query text drifted and lowered nDCG while the reranker raised it. 1d:
+  18% of gold cases never make it into BM25's top 200, and nothing after BM25 can recover those.
+- **Year extraction.** 54 dev gold pairs have the cited case dated after the query, which points to
+  noise in our year extraction (a pre-processing weakness the `check_year` feature inherits).
 - **The original Fusion3 was not run**, because its models are over the 4B limit, so we compare with
   its published number only.
 - **2b rests on dev_multi, which is small** (33 cases). We tuned on it because the 2026 test set
