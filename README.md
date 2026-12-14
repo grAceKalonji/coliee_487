@@ -22,6 +22,29 @@ For each task we rebuilt a strong COLIEE 2026 system, found where it fails, and 
   Qwen3-4B alone (0.4504). Replacing the union with a merge rule tuned on dev_multi gives 0.4901
   (+0.112 over the union, p = 0.004). The same search tuned on plain dev gets only 0.3943 on test.
 
+## Quick start (reproduce)
+
+Linux or macOS. The full run needs a Linux machine with an NVIDIA GPU (16-24 GB, e.g. ant) and takes
+many hours, so start it inside `tmux`.
+
+```bash
+git clone https://github.com/grAceKalonji/coliee_487.git && cd coliee_487
+bash bin/install.sh        # venv, PyTorch, packages, spaCy model, UMNLP T5 data, unit tests, data check
+# put the COLIEE data under data/ (layout in Setup below), then:
+bash bin/run.sh            # everything: Task 1 + Task 2, baselines, improvements, significance tests
+```
+
+| Command | What it runs | Needs |
+|---|---|---|
+| `bash bin/run.sh task1` | JNLP baseline, 1b reranker, 1c LambdaMART, significance, failure analysis | NVIDIA GPU |
+| `bash bin/run.sh task2` | Fusion3-4B on dev and test, 2b merge rule, significance, failure analysis | NVIDIA GPU |
+| `bash bin/run.sh cpu` | unit tests, Task 2 lexical reference model, Task 1 text extraction | CPU only (Mac OK) |
+| `PROMPTED=1 bash bin/run.sh task2` | also the instructor's notebook at scale (Qwen3-4B zero/one-shot) | NVIDIA GPU |
+
+Finished stages are skipped, so a stopped run can be restarted. Logs go to `logs/`, results to
+`runs/`; compare them with each task's Results table. `CPU_ONLY=1 bash bin/install.sh` installs
+just enough for the unit tests. On macOS, bitsandbytes (4-bit QLoRA, CUDA-only) is skipped.
+
 **Contents:** [Setup](#setup) · [Task 1](#task-1-jnlp--improvements) · [Task 2](#task-2-fusion3-4b--improvements) ·
 [Running on the servers](#running-on-the-servers) · [Evaluation](#evaluation) ·
 [Limitations](#limitations) · [Course requirements](#course-requirements) · [Layout](#repository-layout) ·
@@ -33,6 +56,8 @@ For each task we rebuilt a strong COLIEE 2026 system, found where it fails, and 
 
 Python 3.10 or newer. On a GPU machine, install the CUDA build of PyTorch first
 ([pytorch.org](https://pytorch.org/get-started/locally/)).
+
+`bash bin/install.sh` does all of this. By hand:
 
 ```bash
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\Activate.ps1
@@ -320,11 +345,10 @@ tuned on multi-gold cases 0.471 / 0.462 / 0.392 (dev / dev_multi / test).
 ssh firstname.lastname@ant.cs.usm.maine.edu
 nvidia-smi                                   # is the GPU free?
 git clone https://github.com/grAceKalonji/coliee_487.git && cd coliee_487
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt -r requirements-gpu.txt && python -m spacy download en_core_web_sm
+bash bin/install.sh
 # copy data/ in (FileZilla, scp or rsync), then:
 tmux new -s coliee
-bash bin/run_task1.sh                        # or: bash bin/run_task2.sh dev | test, bash bin/run_task1_improve.sh
+bash bin/run.sh                              # or: bash bin/run.sh task1 | task2
 ```
 
 Detach `Ctrl+b d`, reattach `tmux attach -t coliee`. Logs go to `logs/`; finished stages are skipped,
@@ -410,7 +434,8 @@ src/
 ├── validate_data.py checks Task 1 files                    run_info.py   provenance
 ├── paper_numbers.py per-query numbers for the paper        bm25.py       BM25 (Task 2 lexical model)
 └── citation_queries.py, rerank.py, cutoff.py               first Task 1 plan, not in the results
-bin/                 run_task1.sh, run_task1_improve.sh, run_task2.sh (ant + tmux)
+bin/                 install.sh, run.sh (one-command setup and reproduction); run_task1.sh,
+                     run_task1_improve.sh, run_task2.sh (the stages run.sh calls)
 slurm/               SLURM versions
 notebooks/           the instructor's notebook with Qwen3-4B
 tests/               unit tests
